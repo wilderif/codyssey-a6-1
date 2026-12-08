@@ -13,9 +13,12 @@ Tensor 역전파가 계산한 기울기를 각 입력 원소의 중앙차분 기
 [PASS] Division with broadcasting | max relative difference 2.882e-11
 [PASS] Matrix multiplication | max relative difference 5.670e-12
 [PASS] Vector dot product | max relative difference 2.508e-12
-[PASS] Affine expression | max relative difference 8.043e-12
+[PASS] Linear | max relative difference 8.043e-12
+[PASS] ReLU | max relative difference 1.925e-12
+[PASS] Sigmoid | max relative difference 2.392e-11
+[PASS] Softmax | max relative difference 6.497e-12
 [PASS] Shared intermediate | max relative difference 8.448e-11
 All gradient checks passed | maximum 8.448e-11 < 1e-07
 ```
 
-Affine expression은 Tensor로 구성한 `X @ W + b`의 입력, 가중치, 편향을 검사했다. Linear, ReLU, Sigmoid, Softmax 레이어는 구현 후 같은 함수로 검증할 수 있다.
+Linear는 입력, 가중치, 편향의 기울기를 각각 검사했다. ReLU는 0에서 떨어진 양수와 음수로 검증했다. Softmax는 출력마다 다른 가중치를 곱해 합산한 값을 미분했다.

@@ -15,6 +15,7 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from src.autograd import FloatArray
+from src.layer import Linear, ReLU, Sigmoid, Softmax
 from src.tensor import Tensor
 
 EPSILON = 1e-5
@@ -103,9 +104,12 @@ def check_gradients(
     )
 
 
-def _affine(inputs: Tensor, weights: Tensor, bias: Tensor) -> Tensor:
-    """Combine matrix multiplication and a broadcast bias in one graph."""
-    return inputs @ weights + bias
+def _linear(inputs: Tensor, weights: Tensor, bias: Tensor) -> Tensor:
+    """Use the supplied tensors so the layer's input, weight, and bias are checked."""
+    layer = Linear(*weights.data.shape, initialization="zero")
+    layer.weight = weights
+    layer.bias = bias
+    return layer(inputs)
 
 
 def _shared_graph(value: Tensor) -> Tensor:
@@ -130,7 +134,10 @@ def main() -> int:
         ("Division with broadcasting", operator.truediv, (left, right), elementwise_seed),
         ("Matrix multiplication", operator.matmul, (matrix, weights), matrix_seed),
         ("Vector dot product", operator.matmul, ([0.6, -0.9], [-0.4, 0.3]), None),
-        ("Affine expression", _affine, (matrix, weights, [0.4, -0.1]), matrix_seed),
+        ("Linear", _linear, (matrix, weights, [0.4, -0.1]), matrix_seed),
+        ("ReLU", ReLU(), (matrix,), elementwise_seed),
+        ("Sigmoid", Sigmoid(), (matrix,), elementwise_seed),
+        ("Softmax", Softmax(), (matrix,), elementwise_seed),
         ("Shared intermediate", _shared_graph, (0.6,), None),
     ]
     maximum = 0.0
