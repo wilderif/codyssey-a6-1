@@ -16,6 +16,7 @@ if not __package__:
 
 from src.autograd import FloatArray
 from src.layer import Linear, ReLU, Sigmoid, Softmax
+from src.loss import cross_entropy
 from src.tensor import Tensor
 
 EPSILON = 1e-5
@@ -118,6 +119,11 @@ def _shared_graph(value: Tensor) -> Tensor:
     return square * (square + value)
 
 
+def _classification_loss(logits: Tensor) -> Tensor:
+    """Evaluate mean cross-entropy on two samples with different classes."""
+    return cross_entropy(logits, [0, 2])
+
+
 def main() -> int:
     """Run the gradient tests and return a nonzero exit code on failure."""
     left = [[0.7], [-0.4]]
@@ -138,6 +144,7 @@ def main() -> int:
         ("ReLU", ReLU(), (matrix,), elementwise_seed),
         ("Sigmoid", Sigmoid(), (matrix,), elementwise_seed),
         ("Softmax", Softmax(), (matrix,), elementwise_seed),
+        ("Cross-entropy", _classification_loss, (matrix,), 1.7),
         ("Shared intermediate", _shared_graph, (0.6,), None),
     ]
     maximum = 0.0

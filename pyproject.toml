@@ -1,3 +1,4 @@
+# Project metadata and dependencies for the framework and report figures.
 [project]
 name = "codyssey-a6-1"
 version = "0.1.0"
@@ -9,5 +10,4 @@ dependencies = [
 [dependency-groups]
 dev = [
     "matplotlib",
-    "scikit-learn",
 ]
