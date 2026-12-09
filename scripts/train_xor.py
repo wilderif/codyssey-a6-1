@@ -23,25 +23,33 @@ SEED = 42
 EPOCHS = 100
 HIDDEN_UNITS = 8
 LEARNING_RATE = 0.5
+TARGET_LOSS = 0.1
+TARGET_ACCURACY = 0.95
 
 
 def train_xor(initialization: Initialization) -> tuple[FloatArray, FloatArray]:
     """Return the loss and accuracy at epoch 0 and after each full-batch SGD step."""
+    # Each update uses all four rows of the XOR truth table.
     inputs = Tensor([[0, 0], [0, 1], [1, 0], [1, 1]])
     targets = np.array([0, 1, 1, 0])
     rng = np.random.default_rng(SEED)
-    hidden = Linear(2, HIDDEN_UNITS, initialization, rng=rng)
-    relu = ReLU()
-    output = Linear(HIDDEN_UNITS, 2, initialization, rng=rng)
-    optimizer = SGD(hidden.parameters() + output.parameters(), learning_rate=LEARNING_RATE)
+    hidden_layer = Linear(2, HIDDEN_UNITS, initialization, rng=rng)
+    activation = ReLU()
+    output_layer = Linear(HIDDEN_UNITS, 2, initialization, rng=rng)
+    parameters = hidden_layer.parameters() + output_layer.parameters()
+    optimizer = SGD(parameters, learning_rate=LEARNING_RATE)
     losses = np.empty(EPOCHS + 1)
     accuracies = np.empty(EPOCHS + 1)
 
     for epoch in range(EPOCHS + 1):
-        logits = output(relu(hidden(inputs)))
+        hidden_features = activation(hidden_layer(inputs))
+        logits = output_layer(hidden_features)
         loss = cross_entropy(logits, targets)
+        predictions = logits.data.argmax(axis=1)
         losses[epoch] = loss.data.item()
-        accuracies[epoch] = np.mean(logits.data.argmax(axis=1) == targets)
+        accuracies[epoch] = np.mean(predictions == targets)
+
+        # Stop after recording the metrics for the final update.
         if epoch == EPOCHS:
             break
 
@@ -59,11 +67,14 @@ def main() -> int:
     for epoch in (0, 5, 10, 25, 50, EPOCHS):
         print(f"Epoch {epoch:3d} | loss {losses[epoch]:.6f} | accuracy {accuracies[epoch]:.1%}")
 
-    passed = np.flatnonzero((losses[1:] < 0.1) | (accuracies[1:] >= 0.95))
-    if passed.size == 0:
+    # Epoch zero measures the initial parameters, so check only trained epochs.
+    loss_target_met = losses[1:] < TARGET_LOSS
+    accuracy_target_met = accuracies[1:] >= TARGET_ACCURACY
+    passing_epochs = np.flatnonzero(loss_target_met | accuracy_target_met) + 1
+    if passing_epochs.size == 0:
         print(f"[FAIL] He initialization missed both XOR targets within {EPOCHS} epochs")
         return 1
-    print(f"[PASS] He initialization met an XOR target at epoch {passed[0] + 1}")
+    print(f"[PASS] He initialization met an XOR target at epoch {passing_epochs[0]}")
     return 0
 
 

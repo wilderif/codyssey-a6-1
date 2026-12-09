@@ -17,8 +17,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if not __package__:
     sys.path.insert(0, str(ROOT))
 
-from scripts.train_mnist import DEFAULT_MNIST_DIR, Images, read_mnist_split, train_and_predict
-from scripts.train_xor import EPOCHS, train_xor
+from scripts.train_mnist import DEFAULT_MNIST_DIR, IMAGE_SHAPE, Images, read_mnist_split, train_and_predict
+from scripts.train_xor import EPOCHS, TARGET_ACCURACY, train_xor
 from src.autograd import FloatArray
 
 
@@ -39,14 +39,16 @@ def plot_xor(accuracies: FloatArray) -> None:
     FigureCanvasAgg(figure)
     axes = figure.subplots()
     axes.step(np.arange(accuracies.size), accuracies, where="post", color="#17678e", lw=2.4)
-    axes.axhline(0.95, color="#626771", linestyle="--", label="95% accuracy target")
+    axes.axhline(
+        TARGET_ACCURACY, color="#626771", linestyle="--", label=f"{TARGET_ACCURACY:.0%} accuracy target"
+    )
     correct_epochs = np.flatnonzero(accuracies == 1.0)
     if correct_epochs.size:
-        epoch = int(correct_epochs[0])
-        axes.scatter(epoch, 1.0, color="#17678e", zorder=3)
+        first_correct_epoch = int(correct_epochs[0])
+        axes.scatter(first_correct_epoch, 1.0, color="#17678e", zorder=3)
         axes.annotate(
-            f"First 4/4 correct (epoch {epoch})",
-            xy=(epoch, 1.0),
+            f"First 4/4 correct (epoch {first_correct_epoch})",
+            xy=(first_correct_epoch, 1.0),
             xytext=(18, -55),
             textcoords="offset points",
             arrowprops={"arrowstyle": "->", "color": "#17678e"},
@@ -70,21 +72,28 @@ def plot_mnist(images: Images, labels: NDArray[np.int64], predictions: NDArray[n
     figure = Figure(figsize=(10, 4.5), layout="constrained")
     FigureCanvasAgg(figure)
     correct = predictions == labels
-    n_images = 6
+    images_per_panel = 6
     figure.suptitle(f"MNIST after one epoch · {correct.sum():,}/{labels.size:,} correct", fontsize=15)
+
+    first_indices = np.arange(min(images_per_panel, labels.size))
+    misclassified_indices = np.flatnonzero(~correct)[:images_per_panel]
     groups = (
-        ("First test images", np.arange(min(n_images, labels.size))),
-        ("First misclassified test images", np.flatnonzero(~correct)[:n_images]),
+        ("First test images", first_indices),
+        ("First misclassified test images", misclassified_indices),
     )
-    for panel, (title, indices) in zip(figure.subfigures(nrows=2, hspace=0.07), groups, strict=True):
+    panels = figure.subfigures(nrows=2, hspace=0.07)
+    for panel, (title, image_indices) in zip(panels, groups, strict=True):
         panel.suptitle(title, fontsize=11)
-        axes = panel.subplots(ncols=n_images)
+        axes = panel.subplots(ncols=images_per_panel)
         for axis in axes:
             axis.set_axis_off()
-        if indices.size == 0:
+        if image_indices.size == 0:
             panel.text(0.5, 0.5, "No misclassified images", ha="center", va="center")
-        for axis, index in zip(axes, indices):
-            axis.imshow(images[index].reshape(28, 28), cmap="gray_r", vmin=0, vmax=255)
+
+        # Leave unused slots blank when there are fewer images than axes.
+        for axis, index in zip(axes, image_indices):
+            image = images[index].reshape(IMAGE_SHAPE)
+            axis.imshow(image, cmap="gray_r", vmin=0, vmax=255)
             color = "#20252c" if correct[index] else "#a63522"
             axis.set_title(f"#{index}  True {labels[index]}  Pred {predictions[index]}", fontsize=9, color=color)
     save_figure(figure, "mnist-predictions.png")

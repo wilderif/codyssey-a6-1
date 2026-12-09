@@ -38,29 +38,29 @@ def save_loss_figure(losses: dict[Initialization, FloatArray]) -> None:
     """Plot the full training run and its first 20 epochs on the same loss scale."""
     figure = Figure(figsize=(10, 4.1), layout="constrained")
     FigureCanvasAgg(figure)
-    full, early = figure.subplots(ncols=2, sharey=True)
+    full_axes, early_axes = figure.subplots(ncols=2, sharey=True)
     epochs = np.arange(EPOCHS + 1)
     styles = ("--", "-.", "-")
     for name, color, style in zip(INITIALIZATIONS, COLORS, styles, strict=True):
-        for axes in (full, early):
+        for axes in (full_axes, early_axes):
             axes.plot(epochs, losses[name], label=name.title(), color=color, linestyle=style, lw=2)
 
     figure.suptitle("XOR training loss by weight initialization")
-    full.set(
+    full_axes.set(
         title="All epochs",
         xlabel="Epoch",
         ylabel="Mean cross-entropy loss",
         xlim=(0, EPOCHS),
         ylim=(0, None),
     )
-    early.set(
+    early_axes.set(
         title=f"First {EARLY_EPOCHS} epochs",
         xlabel="Epoch",
         xlim=(0, EARLY_EPOCHS),
         xticks=np.arange(0, EARLY_EPOCHS + 1, 5),
     )
-    full.legend()
-    for axes in (full, early):
+    full_axes.legend()
+    for axes in (full_axes, early_axes):
         axes.grid(alpha=0.25)
 
     _save_figure(figure, "initialization-loss.png")
@@ -75,8 +75,10 @@ def save_loss_reduction_figure(losses: dict[Initialization, FloatArray]) -> None
     positions = np.arange(len(epochs))
     width = 0.23
     for offset, (name, color) in enumerate(zip(INITIALIZATIONS, COLORS, strict=True), start=-1):
-        reduction = losses[name][0] - losses[name][epochs]
-        bars = axes.bar(positions + offset * width, reduction, width, label=name.title(), color=color)
+        curve = losses[name]
+        loss_reduction = curve[0] - curve[epochs]
+        bar_positions = positions + offset * width
+        bars = axes.bar(bar_positions, loss_reduction, width, label=name.title(), color=color)
         axes.bar_label(bars, fmt="%.3f", padding=3)
 
     axes.set_title("XOR loss reduction from epoch 0")
@@ -93,22 +95,23 @@ def save_loss_reduction_figure(losses: dict[Initialization, FloatArray]) -> None
 def main() -> int:
     """Run the controlled comparison and verify that Zero initialization stays flat."""
     losses: dict[Initialization, FloatArray] = {}
+    zero_check_epoch = 50
+    reported_epochs = (0, 5, EARLY_EPOCHS, zero_check_epoch, EPOCHS)
     print(f"XOR | 2-{HIDDEN_UNITS}-2 | seed {SEED} | SGD learning rate {LEARNING_RATE:g}")
-    print("Initialization | Epoch 0 | Epoch 5 | Epoch 20 | Epoch 50 | Epoch 100")
+    print("Initialization | " + " | ".join(f"Epoch {epoch}" for epoch in reported_epochs))
     for name in INITIALIZATIONS:
         curve, _ = train_xor(name)
         losses[name] = curve
-        epochs = (0, 5, EARLY_EPOCHS, 50, EPOCHS)
-        values = " | ".join(f"{curve[epoch]:.6f}" for epoch in epochs)
+        values = " | ".join(f"{curve[epoch]:.6f}" for epoch in reported_epochs)
         print(f"{name.title():14} | {values}")
 
     save_loss_figure(losses)
     save_loss_reduction_figure(losses)
-    zero = losses["zero"]
-    if not np.allclose(zero[:51], zero[0], rtol=0.0, atol=1e-12):
-        print("[FAIL] Zero initialization did not stay flat for 50 epochs")
+    zero_curve = losses["zero"]
+    if not np.allclose(zero_curve[: zero_check_epoch + 1], zero_curve[0], rtol=0.0, atol=1e-12):
+        print(f"[FAIL] Zero initialization did not stay flat for {zero_check_epoch} epochs")
         return 1
-    print("[PASS] Zero initialization kept the initial loss for 50 epochs")
+    print(f"[PASS] Zero initialization kept the initial loss for {zero_check_epoch} epochs")
     return 0
 
 

@@ -9,6 +9,14 @@ from numpy.typing import ArrayLike
 
 from .autograd import FloatArray, backpropagate
 
+# A backward rule takes the result's gradient and returns one gradient per input.
+BackwardFunction = Callable[[FloatArray], tuple[FloatArray, ...]]
+
+
+def _leaf_backward(_upstream_gradient: FloatArray) -> tuple[FloatArray, ...]:
+    """Return an empty tuple because a leaf tensor has no parents."""
+    return ()
+
 
 class Tensor:
     """A NumPy array with gradients accumulated by reverse-mode autodiff."""
@@ -20,15 +28,14 @@ class Tensor:
         """Create a leaf tensor with independent float64 data and zero gradients."""
         self.data: FloatArray = np.array(data, dtype=np.float64)
         self.grad: FloatArray = np.zeros_like(self.data)
-        # Leaf tensors have no inputs, so their callback returns no contributions.
         self._parents: tuple[Tensor, ...] = ()
-        self._backward: Callable[[FloatArray], tuple[FloatArray, ...]] = lambda gradient: ()
+        self._backward: BackwardFunction = _leaf_backward
 
     @staticmethod
     def _from_operation(
         data: ArrayLike,
         parents: tuple[Tensor, ...],
-        backward: Callable[[FloatArray], tuple[FloatArray, ...]],
+        backward: BackwardFunction,
     ) -> Tensor:
         """Link a result to its inputs and a callback that returns gradients in input order."""
         result = Tensor(data)
@@ -45,6 +52,7 @@ class Tensor:
         if gradient is None:
             if self.data.size != 1:
                 raise ValueError("backward() requires an explicit gradient unless the output has one element")
+            # Start with the derivative of the output with respect to itself.
             seed = np.ones_like(self.data)
         else:
             # Copy the seed because callers may pass a gradient this pass updates.
@@ -119,37 +127,40 @@ class Tensor:
     def __matmul__(self, other: Tensor | ArrayLike) -> Tensor:
         """Multiply vectors, matrices, or batches using NumPy's matmul shapes."""
         right = _as_tensor(other)
-        left_data, right_data = self.data, right.data
-        left_is_vector = left_data.ndim == 1
-        right_is_vector = right_data.ndim == 1
+        left_matrix = self.data
+        right_matrix = right.data
+        left_is_vector = left_matrix.ndim == 1
+        right_is_vector = right_matrix.ndim == 1
 
-        # Promote vectors to row or column matrices for the gradient formulas.
+        # Treat a left vector as a row and a right vector as a column.
         if left_is_vector:
-            left_data = left_data[np.newaxis, :]
+            left_matrix = left_matrix[np.newaxis, :]
         if right_is_vector:
-            right_data = right_data[:, np.newaxis]
+            right_matrix = right_matrix[:, np.newaxis]
 
-        data = left_data @ right_data
-        matrix_shape = data.shape
+        output_data = left_matrix @ right_matrix
+        matrix_output_shape = output_data.shape
         # Remove the axes introduced for vector inputs to match NumPy's output.
         if left_is_vector:
-            data = data.squeeze(axis=-2)
+            output_data = output_data.squeeze(axis=-2)
         if right_is_vector:
-            data = data.squeeze(axis=-1)
+            output_data = output_data.squeeze(axis=-1)
 
         def backward(gradient: FloatArray) -> tuple[FloatArray, FloatArray]:
             """Multiply by the other input's transpose to find each gradient."""
             # Restore matrix axes for the calculation and leave batch axes in place.
-            matrix_gradient = gradient.reshape(matrix_shape)
-            left_gradient = matrix_gradient @ right_data.swapaxes(-1, -2)
-            right_gradient = left_data.swapaxes(-1, -2) @ matrix_gradient
+            matrix_gradient = gradient.reshape(matrix_output_shape)
+            right_transposed = right_matrix.swapaxes(-1, -2)
+            left_transposed = left_matrix.swapaxes(-1, -2)
+            left_gradient = matrix_gradient @ right_transposed
+            right_gradient = left_transposed @ matrix_gradient
             if left_is_vector:
                 left_gradient = left_gradient.squeeze(axis=-2)
             if right_is_vector:
                 right_gradient = right_gradient.squeeze(axis=-1)
             return left_gradient, right_gradient
 
-        return self._from_operation(data, (self, right), backward)
+        return self._from_operation(output_data, (self, right), backward)
 
     def __rmatmul__(self, other: ArrayLike) -> Tensor:
         """Perform matrix multiplication with an array on the left."""

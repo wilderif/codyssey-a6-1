@@ -80,18 +80,20 @@ class Adam:
         """Update the moments and apply the bias-corrected parameter step in place."""
         self._steps += 1
         # Moments start at zero, which biases the early estimates toward zero.
-        first_correction = 1.0 - self._beta1**self._steps
-        second_correction = 1.0 - self._beta2**self._steps
-        for parameter, first, second in zip(
+        first_moment_correction = 1.0 - self._beta1**self._steps
+        second_moment_correction = 1.0 - self._beta2**self._steps
+        for parameter, first_moment, second_moment in zip(
             self._parameters, self._first_moments, self._second_moments, strict=True
         ):
             gradient = parameter.grad
-            first *= self._beta1
-            first += (1.0 - self._beta1) * gradient
-            second *= self._beta2
-            second += (1.0 - self._beta2) * np.square(gradient)
-            first_unbiased = first / first_correction
-            second_unbiased = second / second_correction
-            parameter.data[...] -= (
-                self._learning_rate * first_unbiased / (np.sqrt(second_unbiased) + self._epsilon)
-            )
+            first_moment *= self._beta1
+            first_moment += (1.0 - self._beta1) * gradient
+            second_moment *= self._beta2
+            second_moment += (1.0 - self._beta2) * np.square(gradient)
+
+            mean_gradient = first_moment / first_moment_correction
+            mean_squared_gradient = second_moment / second_moment_correction
+            # Epsilon keeps the denominator positive when the squared moment is zero.
+            gradient_scale = np.sqrt(mean_squared_gradient) + self._epsilon
+            update = self._learning_rate * mean_gradient / gradient_scale
+            parameter.data[...] -= update

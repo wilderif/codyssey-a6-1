@@ -29,6 +29,13 @@ BATCH_SIZE = 64
 HIDDEN_UNITS = 64
 LEARNING_RATE = 0.003
 N_CLASSES = 10
+IMAGE_SHAPE = (28, 28)
+
+# IDX headers use big-endian 32-bit integers for the magic number, count, and dimensions.
+IMAGE_HEADER = struct.Struct(">4I")
+LABEL_HEADER = struct.Struct(">2I")
+IMAGE_MAGIC = 2051
+LABEL_MAGIC = 2049
 
 
 def read_mnist_split(directory: Path, prefix: str) -> MnistSplit:
@@ -38,21 +45,27 @@ def read_mnist_split(directory: Path, prefix: str) -> MnistSplit:
     with gzip.open(directory / f"{prefix}-labels-idx1-ubyte.gz", "rb") as file:
         label_data = file.read()
 
-    if len(image_data) < 16 or len(label_data) < 8:
+    if len(image_data) < IMAGE_HEADER.size or len(label_data) < LABEL_HEADER.size:
         raise ValueError(f"{prefix}: incomplete MNIST IDX header")
 
-    # IDX stores its header as big-endian 32-bit integers and its payload as bytes.
-    image_magic, count, rows, columns = struct.unpack_from(">4I", image_data)
-    label_magic, label_count = struct.unpack_from(">2I", label_data)
-    if (image_magic, label_magic) != (2051, 2049) or (rows, columns) != (28, 28):
+    image_magic, image_count, rows, columns = IMAGE_HEADER.unpack_from(image_data)
+    label_magic, label_count = LABEL_HEADER.unpack_from(label_data)
+    if (image_magic, label_magic) != (IMAGE_MAGIC, LABEL_MAGIC) or (rows, columns) != IMAGE_SHAPE:
         raise ValueError(f"{prefix}: expected MNIST IDX images (28 × 28) and labels")
-    if count == 0 or count != label_count:
+    if image_count == 0 or image_count != label_count:
         raise ValueError(f"{prefix}: image and label counts must match and be nonzero")
-    if len(image_data) != 16 + count * rows * columns or len(label_data) != 8 + count:
+
+    # Each pixel and label takes one byte in the IDX payload.
+    pixels_per_image = rows * columns
+    expected_image_bytes = IMAGE_HEADER.size + image_count * pixels_per_image
+    expected_label_bytes = LABEL_HEADER.size + label_count
+    if len(image_data) != expected_image_bytes or len(label_data) != expected_label_bytes:
         raise ValueError(f"{prefix}: IDX payload size does not match the header")
 
-    images = np.frombuffer(image_data, dtype=np.uint8, offset=16).reshape(count, rows * columns)
-    labels = np.frombuffer(label_data, dtype=np.uint8, offset=8).astype(np.int64)
+    pixels = np.frombuffer(image_data, dtype=np.uint8, offset=IMAGE_HEADER.size)
+    images = pixels.reshape(image_count, pixels_per_image)
+    label_bytes = np.frombuffer(label_data, dtype=np.uint8, offset=LABEL_HEADER.size)
+    labels = label_bytes.astype(np.int64)
     if (labels >= N_CLASSES).any():
         raise ValueError(f"{prefix}: expected class indices from 0 to 9")
     return images, labels
@@ -62,32 +75,39 @@ def train_and_predict(train: MnistSplit, test_images: Images) -> tuple[float, ND
     """Train for one shuffled epoch and return mean training loss and test predictions."""
     train_images, train_labels = train
     rng = np.random.default_rng(SEED)
-    hidden = Linear(train_images.shape[1], HIDDEN_UNITS, "he", rng=rng)
-    relu = ReLU()
-    output = Linear(HIDDEN_UNITS, N_CLASSES, "he", rng=rng)
-    optimizer = Adam(hidden.parameters() + output.parameters(), learning_rate=LEARNING_RATE)
+    hidden_layer = Linear(train_images.shape[1], HIDDEN_UNITS, "he", rng=rng)
+    activation = ReLU()
+    output_layer = Linear(HIDDEN_UNITS, N_CLASSES, "he", rng=rng)
+    parameters = hidden_layer.parameters() + output_layer.parameters()
+    optimizer = Adam(parameters, learning_rate=LEARNING_RATE)
 
     def forward(images: Images) -> Tensor:
         """Scale a batch of flat pixel values to [0, 1] and return class logits."""
-        return output(relu(hidden(Tensor(images / 255.0))))
+        normalized_images = Tensor(images / 255.0)
+        hidden_features = activation(hidden_layer(normalized_images))
+        return output_layer(hidden_features)
 
-    order = rng.permutation(len(train_labels))
-    loss_sum = 0.0
-    for start in range(0, len(order), BATCH_SIZE):
-        batch = order[start : start + BATCH_SIZE]
+    shuffled_indices = rng.permutation(len(train_labels))
+    total_training_loss = 0.0
+    for start in range(0, len(shuffled_indices), BATCH_SIZE):
+        batch_indices = shuffled_indices[start : start + BATCH_SIZE]
         optimizer.zero_grad()
-        loss = cross_entropy(forward(train_images[batch]), train_labels[batch])
-        loss.backward()
+        logits = forward(train_images[batch_indices])
+        batch_loss = cross_entropy(logits, train_labels[batch_indices])
+        batch_loss.backward()
         optimizer.step()
-        # Weight the last batch by its sample count even when it is smaller.
-        loss_sum += loss.data.item() * len(batch)
+        # Recover the sum of sample losses so the epoch mean weights each image equally.
+        total_training_loss += batch_loss.data.item() * len(batch_indices)
 
     predictions = np.empty(len(test_images), dtype=np.int64)
     for start in range(0, len(test_images), BATCH_SIZE):
         batch_slice = slice(start, start + BATCH_SIZE)
-        predictions[batch_slice] = forward(test_images[batch_slice]).data.argmax(axis=1)
+        test_logits = forward(test_images[batch_slice])
+        # Each row holds the class scores for one image.
+        predictions[batch_slice] = test_logits.data.argmax(axis=1)
 
-    return loss_sum / len(train_labels), predictions
+    mean_training_loss = total_training_loss / len(train_labels)
+    return mean_training_loss, predictions
 
 
 def main() -> int:

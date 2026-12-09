@@ -44,11 +44,11 @@ def numerical_gradients(
         for index in np.ndindex(value.shape):
             original = value[index]
             value[index] = original + EPSILON
-            plus = objective(*values)
+            objective_plus = objective(*values)
             value[index] = original - EPSILON
-            minus = objective(*values)
+            objective_minus = objective(*values)
             value[index] = original
-            gradient[index] = (plus - minus) / (2 * EPSILON)
+            gradient[index] = (objective_plus - objective_minus) / (2 * EPSILON)
         gradients.append(gradient)
     return tuple(gradients)
 
@@ -70,7 +70,8 @@ def relative_difference(analytic: FloatArray, numerical: FloatArray) -> float:
     analytic = analytic / scale
     numerical = numerical / scale
     difference = np.linalg.norm(analytic - numerical)
-    return float(difference / (np.linalg.norm(analytic) + np.linalg.norm(numerical)))
+    sum_of_norms = np.linalg.norm(analytic) + np.linalg.norm(numerical)
+    return float(difference / sum_of_norms)
 
 
 def check_gradients(
@@ -83,25 +84,27 @@ def check_gradients(
     The objective is the sum of the output weighted by output_gradient. Omit
     the weights to sum all output elements.
     """
-    tensors = [Tensor(value) for value in inputs]
-    output = forward(*tensors)
+    input_tensors = [Tensor(value) for value in inputs]
+    output = forward(*input_tensors)
     if output_gradient is None:
-        seed = np.ones_like(output.data)
+        output_weights = np.ones_like(output.data)
     else:
-        seed = np.asarray(output_gradient, dtype=np.float64)
-    output.backward(seed)
+        output_weights = np.asarray(output_gradient, dtype=np.float64)
+    output.backward(output_weights)
 
     def objective(*values: FloatArray) -> float:
         """Recompute the weighted output sum from the perturbed input arrays."""
-        perturbed = forward(*(Tensor(value) for value in values))
-        if perturbed.data.shape != seed.shape:
+        perturbed_inputs = [Tensor(value) for value in values]
+        perturbed_output = forward(*perturbed_inputs)
+        if perturbed_output.data.shape != output_weights.shape:
             raise ValueError("Forward output shape changed after perturbing an input")
-        return float(np.sum(perturbed.data * seed))
+        return float(np.sum(perturbed_output.data * output_weights))
 
-    numerical = numerical_gradients(objective, *(tensor.data for tensor in tensors))
+    input_values = [tensor.data for tensor in input_tensors]
+    numerical = numerical_gradients(objective, *input_values)
     return tuple(
         relative_difference(tensor.grad, gradient)
-        for tensor, gradient in zip(tensors, numerical, strict=True)
+        for tensor, gradient in zip(input_tensors, numerical, strict=True)
     )
 
 
