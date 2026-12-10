@@ -82,4 +82,6 @@ print(y.data.item(), x.grad.item())  # 15.0 8.0
 
 [Weight Initialization Experiment](docs/initialization-experiment.md)
 
+[Adam Optimizer](docs/adam-optimizer.md)
+
 [XOR and MNIST Training Verification](docs/training-verification.md)
